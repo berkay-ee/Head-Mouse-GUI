@@ -5,6 +5,8 @@ import asyncio
 import time
 import pyautogui  # Centering the cursor requires pyautogui for direct mouse control
 
+import subprocess
+
 # Hud widget import for window mode
 from widget import MiniHUD
 
@@ -37,6 +39,27 @@ class CameraPage(ft.Container):
             content=self.cam_image, padding=10, border_radius=15,
             shadow=ft.BoxShadow(spread_radius=1, blur_radius=15, color=ft.Colors.BLACK_12)
         )
+        # =====================================================================
+        # CAMERA SELECTION AND CONTROL
+        # =====================================================================
+        self.hardware_names = [] # List to store hardware camera names
+        self.current_cam_index = 0
+        
+        self.camera_dropdown = ft.Dropdown(
+            label="Camera Selection",
+            options=self.get_available_cameras(),
+            value="0", 
+            width=280, # Name size of camera name
+        )
+        self.camera_dropdown.on_change = self.change_camera
+
+        self.switch_cam_btn = ft.Button(
+            self.get_cam_button_text(self.current_cam_index), 
+            icon=ft.Icons.CAMERASWITCH, 
+            bgcolor=ft.Colors.BLUE_GREY_700, 
+            color=ft.Colors.WHITE, 
+            on_click=self.switch_camera_click
+        )
 
         # Start button for starting the camera feed
         self.start_btn = ft.Button("Start", icon=ft.Icons.PLAY_ARROW, bgcolor=ft.Colors.GREEN, color=ft.Colors.WHITE, on_click=self.start_camera_click)
@@ -56,6 +79,97 @@ class CameraPage(ft.Container):
         self.normal_height = 700
 
         self.build_ui()
+
+    # =========================================================================
+    # CAMERA MANAGEMENT FUNCTIONS
+    # =========================================================================
+    def get_available_cameras(self):
+        print("[SYSTEM] Camera devices will founds ...")
+        options = []
+        self.hardware_names = []
+        
+        # Take camera names  if available
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, 'CREATE_NO_WINDOW') else 0
+            
+            # take a camera names 
+            cmd = 'wmic path Win32_PnPEntity where "PNPClass=\'Camera\' OR PNPClass=\'Image\'" get Caption /value'
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=True, creationflags=flags)
+            
+            if "Caption=" in result.stdout:
+                lines = result.stdout.strip().split('\n')
+                
+                self.hardware_names = [line.split('=')[1].strip() for line in lines if 'Caption=' in line]
+                print(f"[SYSTEM] WMI Devices: {self.hardware_names}")
+            else:
+                # camera is not take a camera names 
+                cmd2 = 'powershell -NoProfile -Command "(Get-PnpDevice -Class Camera,Image -ErrorAction SilentlyContinue).FriendlyName"'
+                result2 = subprocess.run(cmd2, capture_output=True, text=True, shell=True, creationflags=flags)
+                if result2.stdout:
+                    names = result2.stdout.strip().split('\n')
+                    self.hardware_names = [n.strip() for n in names if n.strip()]
+                    print(f"[SYSTEM] Finding camera devices: {self.hardware_names}")
+                    
+        except Exception as e:
+            print(f"[SYSTEM] name is not found: {e}")
+
+        # Check for available cameras and populate the dropdown options
+        valid_camera_count = 0
+        for i in range(3): 
+            cap = cv2.VideoCapture(i, cv2.CAP_DSHOW)
+            if cap.isOpened():
+                ret, _ = cap.read()
+                if ret:
+                    # If the camera index is valid, use the corresponding hardware name if available
+                    if valid_camera_count < len(self.hardware_names):
+                        cam_name = self.hardware_names[valid_camera_count]
+                    else:
+                        cam_name = f"Kamera {i}"
+                        
+                    options.append(ft.dropdown.Option(key=str(i), text=f"{i}: {cam_name}"))
+                    valid_camera_count += 1
+            cap.release()
+        
+        if not options:
+            options.append(ft.dropdown.Option(key="0", text="0: No Camera Found"))
+            
+        return options
+
+    def get_cam_button_text(self, index):
+        """Returns the text for the camera switch button based on its index"""
+        if hasattr(self, 'hardware_names') and index < len(self.hardware_names):
+            name = self.hardware_names[index]
+            short_name = name[:14] + "..." if len(name) > 14 else name
+            return f"Cam {index}: {short_name}"
+        return f"Camera {index}"
+
+    def change_camera(self, e):
+        """Triggered when the dropdown value changes, switches to the selected camera"""
+        self.current_cam_index = int(self.camera_dropdown.value)
+        self.switch_cam_btn.text = self.get_cam_button_text(self.current_cam_index)
+        self.switch_cam_btn.update()
+        
+        if self.is_running:
+            print(f"[SYSTEM] Camere chaing: Port {self.current_cam_index}")
+            self.stop_camera()
+            time.sleep(0.5) 
+            self.start_camera()
+
+    def switch_camera_click(self, e):
+        """Triggered when the camera switch button is clicked, switches between available cameras"""
+        self.current_cam_index = (self.current_cam_index + 1) % 3
+        
+        self.switch_cam_btn.text = self.get_cam_button_text(self.current_cam_index)
+        self.switch_cam_btn.update()
+        self.camera_dropdown.value = str(self.current_cam_index)
+        self.camera_dropdown.update()
+
+        if self.is_running:
+            print(f"[SYSTEM] Switching to Camera {self.current_cam_index}...")
+            self.stop_camera()
+            time.sleep(0.5)
+            self.start_camera()
+    # =========================================================================
 
     def apply_theme(self, new_theme):
         self.current_theme = new_theme
@@ -78,8 +192,12 @@ class CameraPage(ft.Container):
             ft.Text("Live feed and gesture recognition status", color=theme["text_secondary"]),
             ft.Container(height=10),
             
-            # Buttons for controlling the camera and HUD
-            ft.Row([self.start_btn, self.stop_btn, self.hud_btn, self.recalibrate_btn], wrap=True),
+            # --- CAMERA SELECTION DROPDOWN ---
+            self.camera_dropdown, 
+            ft.Container(height=5),
+            
+            # --- CAMERA CONTROL BUTTONS ---
+            ft.Row([self.start_btn, self.stop_btn, self.switch_cam_btn, self.hud_btn, self.recalibrate_btn], wrap=True),
             
             ft.Container(height=10),
             self.camera_card
@@ -93,7 +211,7 @@ class CameraPage(ft.Container):
         if hasattr(self.mouse_controller, 'trigger_calibration'):
             self.mouse_controller.trigger_calibration()
         else:
-            print("[HATA] trigger_calibration fonksiyonu GestureMouseController içinde bulunamadı!")
+            print("[HATA] Mouse controller does not have a trigger_calibration method.")
 
         # Show a snack bar notification for recalibration countdown
         self.main_page.snack_bar = ft.SnackBar(
@@ -254,18 +372,18 @@ class CameraPage(ft.Container):
                     try:
                         # 2. BLE Durumunu Arayüzden Değil, Doğrudan BLE Yöneticisinden Oku
                         if hasattr(self.executor, 'ble_manager'):
-                            # Kendi BLE değişkeninize göre 'is_connected' adını düzenleyebilirsiniz
+      
                             is_conn = getattr(self.executor.ble_manager, 'is_connected', False)
                             ble_stat = "Connected" if is_conn else "Disconnected"
                         elif hasattr(self.executor.app, 'desktop_page'): 
-                            # BLE manager bulunamazsa son çare eski yöntemle bak
+                            #İf BLE Manager is not available, fallback to desktop_page status_text
                             ble_stat = getattr(self.executor.app.desktop_page, 'status_text', type('obj', (object,), {'value': '-'})).value
 
                         # 3. Hız ve Oto Tık Ayarlarını Arayüzden Değil, Doğrudan Ayar Sayfasından Oku
                         if hasattr(self.executor.app, 'mouse_bindings_page'):
                             mbp = self.executor.app.mouse_bindings_page
                             
-                            # DİKKAT: Projenizdeki asıl değişken adları farklıysa (örneğin horizontal_speed yerine speed_x ise) burayı güncelleyin!
+                            # Take the values from the mouse_bindings_page attributes, if they exist, otherwise use the default values
                             x_val = str(getattr(mbp, 'horizontal_speed', x_val))
                             y_val = str(getattr(mbp, 'vertical_speed', y_val))
                             

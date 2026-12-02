@@ -31,7 +31,7 @@ class DesktopPage(ft.Container):
         self.ble_loop = None    
 
         # ==========================================
-        # DURUMU (STATE) KORUNACAK SABİT BİLEŞENLER
+        # UI ELEMENTS THAT SHOULD PERSIST ACROSS THEME CHANGES
         # ==========================================
         # Tema değişse bile Bluetooth durum yazısı ve ayar değerleri kaybolmamalı!
         self.status_text = ft.Text("Connection Pending...", size=14, color=ft.Colors.RED_700)
